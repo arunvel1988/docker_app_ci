@@ -54,7 +54,7 @@ jobs:
     # 8. Push Immutable Image
     - name: Push Image
       run: |
-        docker push ${{ secrets.DOCKER_USERNAME }}/devsecops-app-feb-2026:${IMAGE_TAG}
+        docker pushy ${{ secrets.DOCKER_USERNAME }}/devsecops-app-feb-2026:${IMAGE_TAG}
 
 
 
