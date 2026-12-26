@@ -3,7 +3,7 @@ name: DevSecOps CI-CD Pipeline
 on:
   push:
     branches:
-      - main-1
+      - main
 
 jobs:
   ci-cd:
