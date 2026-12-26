@@ -57,31 +57,4 @@ jobs:
         docker push ${{ secrets.DOCKER_USERNAME }}/devsecops-app-feb-2026:${IMAGE_TAG}
 
 
-    # 9. Deploy SAME Immutable Image
-    - name: Deploy to Docker Server
-      uses: appleboy/ssh-action@v1.0.3
-      env:
-        IMAGE_TAG: ${{ env.IMAGE_TAG }}
-      with:
-        host: ${{ vars.DEPLOYMENT_SERVER_HOST }}
-        username: ${{ vars.DEPLOYMENT_SERVER_USER }}
-        key: ${{ vars.DEPLOYMENT_SERVER_SSH_KEY }}
-        port: ${{ vars.DEPLOYMENT_SERVER_PORT }}
-        script: |
 
-          IMAGE=${{ secrets.DOCKER_USERNAME }}/devsecops-app-feb-2026:${IMAGE_TAG}
-
-          echo "Pulling audited image: $IMAGE"
-          docker pull $IMAGE
-
-          echo "Stopping existing container"
-          docker stop devsecops-app || true
-          docker rm devsecops-app || true
-
-          echo "Running new container"
-          docker run -d \
-            -p 9898:8000 \
-            --name devsecops-app \
-            $IMAGE
-
-          echo "Deployment completed"
