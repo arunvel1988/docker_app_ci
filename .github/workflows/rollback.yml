@@ -1,0 +1,78 @@
+
+name: UADE GitHub Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_sha:
+        description: "Commit SHA to restore"
+        required: true
+        type: string
+      environment:
+        description: "Target environment"
+        required: true
+        type: string
+        default: dev
+
+permissions:
+  contents: read
+
+jobs:
+  rollback:
+    name: Rebuild Previous Application Version
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Validate Target Commit
+        shell: bash
+        run: |
+          if [[ ! "${{ inputs.target_sha }}" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "Invalid target SHA"
+            exit 1
+          fi
+
+      - name: Checkout Target Commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.target_sha }}
+
+      - name: Set Image Tag
+        shell: bash
+        run: |
+          echo "IMAGE_TAG=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      - name: Build Docker Image
+        run: |
+          docker build \
+            -t "${{ secrets.DOCKER_USERNAME }}/devsecops-app-feb-2026:${IMAGE_TAG}" .
+
+      - name: Trivy Security Scan
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$HOME/.cache:/root/.cache" \
+            aquasec/trivy:latest image \
+            --scanners vuln \
+            --severity CRITICAL,HIGH,MEDIUM \
+            --exit-code 1 \
+            --ignore-unfixed \
+            "${{ secrets.DOCKER_USERNAME }}/devsecops-app-feb-2026:${IMAGE_TAG}"
+
+      - name: Docker Login
+        run: |
+          echo "${{ secrets.DOCKER_PASSWORD }}" | docker login \
+            -u "${{ secrets.DOCKER_USERNAME }}" \
+            --password-stdin
+
+      - name: Push Restored Image
+        run: |
+          docker push \
+            "${{ secrets.DOCKER_USERNAME }}/devsecops-app-feb-2026:${IMAGE_TAG}"
+
+      - name: Rollback Image Summary
+        run: |
+          echo "## Rollback Image Prepared" >> "$GITHUB_STEP_SUMMARY"
+          echo "Target SHA: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo "Environment: ${{ inputs.environment }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Image: ${{ secrets.DOCKER_USERNAME }}/devsecops-app-feb-2026:${IMAGE_TAG}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Image rebuilt, scanned and pushed successfully." >> "$GITHUB_STEP_SUMMARY"
