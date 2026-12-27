@@ -1,5 +1,5 @@
 sudo apt-get update -y
-sudo apt-get install -y wget apt-transport-https gnupg 
+sudo apt-get install -y wget apt-transport-https gnupg lsof nano git
 
 # Add Trivy repository
 wget -qO - https://aquasecurity.github.io/trivy-repo/deb/public.key | sudo apt-key add -
