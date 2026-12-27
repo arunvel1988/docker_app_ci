@@ -4,10 +4,17 @@ name: UADE GitHub Rollback
 on:
   workflow_dispatch:
     inputs:
+      rollback:
+        description: "Rollback operation requested by UADE"
+        required: false
+        type: string
+        default: "true"
+
       target_sha:
         description: "Commit SHA to restore"
         required: true
         type: string
+
       environment:
         description: "Target environment"
         required: true
@@ -23,31 +30,76 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Validate Target Commit
+      - name: Validate Rollback Inputs
         shell: bash
+        env:
+          TARGET_SHA: ${{ inputs.target_sha }}
+          ROLLBACK_REQUEST: ${{ inputs.rollback }}
+          TARGET_ENVIRONMENT: ${{ inputs.environment }}
         run: |
-          if [[ ! "${{ inputs.target_sha }}" =~ ^[0-9a-fA-F]{40}$ ]]; then
-            echo "Invalid target SHA"
+          set -euo pipefail
+
+          if [[ ! "$TARGET_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "ERROR: Invalid target commit SHA"
             exit 1
           fi
+
+          if [[ -z "$ROLLBACK_REQUEST" ]]; then
+            echo "ERROR: Rollback input is empty"
+            exit 1
+          fi
+
+          if [[ -z "$TARGET_ENVIRONMENT" ]]; then
+            echo "ERROR: Target environment is empty"
+            exit 1
+          fi
+
+          echo "Rollback request: $ROLLBACK_REQUEST"
+          echo "Target environment: $TARGET_ENVIRONMENT"
+          echo "Target SHA: $TARGET_SHA"
 
       - name: Checkout Target Commit
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.target_sha }}
+          fetch-depth: 0
 
-      - name: Set Image Tag
+      - name: Set Restored Image Tag
         shell: bash
         run: |
-          echo "IMAGE_TAG=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+          set -euo pipefail
+
+          RESTORED_SHA="$(git rev-parse HEAD)"
+          IMAGE_TAG="${RESTORED_SHA:0:7}"
+
+          echo "RESTORED_SHA=$RESTORED_SHA" >> "$GITHUB_ENV"
+          echo "IMAGE_TAG=$IMAGE_TAG" >> "$GITHUB_ENV"
+
+          echo "Restoring commit: $RESTORED_SHA"
+          echo "Image tag: $IMAGE_TAG"
 
       - name: Build Docker Image
+        shell: bash
+        env:
+          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
         run: |
+          set -euo pipefail
+
+          if [[ -z "$DOCKER_USERNAME" ]]; then
+            echo "ERROR: DOCKER_USERNAME secret is missing"
+            exit 1
+          fi
+
           docker build \
-            -t "${{ secrets.DOCKER_USERNAME }}/devsecops-app-feb-2026:${IMAGE_TAG}" .
+            -t "$DOCKER_USERNAME/devsecops-app-feb-2026:$IMAGE_TAG" .
 
       - name: Trivy Security Scan
+        shell: bash
+        env:
+          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
         run: |
+          set -euo pipefail
+
           docker run --rm \
             -v /var/run/docker.sock:/var/run/docker.sock \
             -v "$HOME/.cache:/root/.cache" \
@@ -56,23 +108,50 @@ jobs:
             --severity CRITICAL,HIGH,MEDIUM \
             --exit-code 1 \
             --ignore-unfixed \
-            "${{ secrets.DOCKER_USERNAME }}/devsecops-app-feb-2026:${IMAGE_TAG}"
+            "$DOCKER_USERNAME/devsecops-app-feb-2026:$IMAGE_TAG"
 
       - name: Docker Login
+        shell: bash
+        env:
+          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+          DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
         run: |
-          echo "${{ secrets.DOCKER_PASSWORD }}" | docker login \
-            -u "${{ secrets.DOCKER_USERNAME }}" \
+          set -euo pipefail
+
+          if [[ -z "$DOCKER_USERNAME" || -z "$DOCKER_PASSWORD" ]]; then
+            echo "ERROR: Docker Hub credentials are missing"
+            exit 1
+          fi
+
+          echo "$DOCKER_PASSWORD" | docker login \
+            -u "$DOCKER_USERNAME" \
             --password-stdin
 
       - name: Push Restored Image
+        shell: bash
+        env:
+          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
         run: |
+          set -euo pipefail
+
           docker push \
-            "${{ secrets.DOCKER_USERNAME }}/devsecops-app-feb-2026:${IMAGE_TAG}"
+            "$DOCKER_USERNAME/devsecops-app-feb-2026:$IMAGE_TAG"
 
       - name: Rollback Image Summary
+        shell: bash
+        env:
+          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+          TARGET_ENVIRONMENT: ${{ inputs.environment }}
         run: |
-          echo "## Rollback Image Prepared" >> "$GITHUB_STEP_SUMMARY"
-          echo "Target SHA: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
-          echo "Environment: ${{ inputs.environment }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "Image: ${{ secrets.DOCKER_USERNAME }}/devsecops-app-feb-2026:${IMAGE_TAG}" >> "$GITHUB_STEP_SUMMARY"
-          echo "Image rebuilt, scanned and pushed successfully." >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "## UADE Rollback Image Prepared"
+            echo ""
+            echo "- Target commit: $RESTORED_SHA"
+            echo "- Environment: $TARGET_ENVIRONMENT"
+            echo "- Image: $DOCKER_USERNAME/devsecops-app-feb-2026:$IMAGE_TAG"
+            echo "- Build: Successful"
+            echo "- Trivy scan: Passed"
+            echo "- Image push: Successful"
+            echo ""
+            echo "The restored image has been built, scanned and pushed."
+          } >> "$GITHUB_STEP_SUMMARY"
